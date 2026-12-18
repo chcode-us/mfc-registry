@@ -1,0 +1,8 @@
+*.xls*
+*.csv
+*.db
+*.sqlite*
+.env*
+*.dump
+backups/
+node_modules/
