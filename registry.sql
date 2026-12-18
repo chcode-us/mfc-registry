@@ -20,7 +20,15 @@ alter table mfc_private.registrations enable row level security;
 alter table mfc_private.registration_issues enable row level security;
 revoke all on mfc_private.registrations, mfc_private.registration_issues from public, anon, authenticated;
 
-create function public.mfc_registry(op text default 'read', p jsonb default '{}')
+create table mfc_private.registry_pins (
+  owner uuid not null,
+  doc_key text not null,
+  primary key(owner,doc_key)
+);
+alter table mfc_private.registry_pins enable row level security;
+revoke all on mfc_private.registry_pins from public,anon,authenticated;
+
+create or replace function public.mfc_registry(op text default 'read', p jsonb default '{}')
 returns jsonb language plpgsql security definer set search_path=''
 as $$
 declare
@@ -32,12 +40,25 @@ declare
 begin
   if u.role is null or u.role not in ('admin','operator') then raise exception 'MFC_DENIED'; end if;
   select archive_only into strict locked from mfc_private.settings where singleton;
+  if op='pin' then
+    if not exists(select 1 from mfc_private.records where 'a:'||(body->>'id')=n)
+       and not exists(select 1 from mfc_private.registration_issues where 'r:'||serial::text=n)
+    then raise exception 'UNKNOWN_DOCUMENT'; end if;
+    if p->'on'='true'::jsonb then
+      insert into mfc_private.registry_pins(owner,doc_key) values(u.id,n) on conflict do nothing;
+    elsif p->'on'='false'::jsonb then
+      delete from mfc_private.registry_pins where owner=u.id and doc_key=n;
+    else raise exception 'INVALID_PIN'; end if;
+    return p->'on';
+  end if;
   if op='read' then
     return jsonb_build_object('employee',u.name,'locked',locked,
+      'pins',coalesce((select jsonb_agg(doc_key) from mfc_private.registry_pins where owner=u.id),'[]'),
       'rows',coalesce((select jsonb_agg(to_jsonb(a)-'author' order by added desc,num) from mfc_private.registrations a),'[]'),
-      'issues',coalesce((select jsonb_agg(to_jsonb(i)-'author'-'request_id' order by serial desc) from mfc_private.registration_issues i),'[]'),
+      'issues',coalesce((select jsonb_agg((to_jsonb(i)-'author'-'request_id') || jsonb_build_object('mine',i.author=u.id) order by serial desc) from mfc_private.registration_issues i),'[]'),
       'archive',coalesce((select jsonb_agg(jsonb_build_object('num',body->>'id','title',body#>>'{template,title}',
-        'date',body->>'date','state',body->>'status','employee',body->>'name') order by created desc)
+        'mine',issued_by=u.id,'applicant',body->>'applicant','group',body#>>'{template,group}',
+        'signature',body->>'signature','date',body->>'date','state',body->>'status','employee',body->>'name') order by created desc)
         from mfc_private.records),'[]'));
   end if;
   if locked is distinct from false then raise exception 'MFC_LOCKED'; end if;
@@ -54,7 +75,7 @@ begin
       select * into strict doc from mfc_private.registration_issues
         where request_id=(p->>'request')::uuid and author=u.id and num=n;
     end if;
-    return to_jsonb(doc)-'author'-'request_id';
+    return (to_jsonb(doc)-'author'-'request_id') || jsonb_build_object('mine',true);
   end if;
   raise exception 'UNKNOWN_OPERATION';
 end $$;

@@ -95,15 +95,83 @@ function date(value){
   return value && /^\d{4}-\d\d-\d\d/.test(value) ? new Date(value).toLocaleDateString('ru-RU',{timeZone:'Europe/Samara'}) : value;
 }
 function documents(){
-  const local=data.issues.map(i=>({num:'Р-'+i.serial,title:'О регистрации № '+i.num+' · '+i.snapshot.title,
+  const local=data.issues.map(i=>({key:'r:'+i.serial,mine:i.mine,group:'Регистрации',num:'Р-'+i.serial,title:'О регистрации № '+i.num+' · '+i.snapshot.title,
     date:date(i.issued),source:'Общая база',employee:i.employee,state:'Выдана',issue:i}));
-  return local.concat(data.archive.map(a=>({...a,date:date(a.date),source:'МФЦ Справки'})));
+  return local.concat(data.archive.map(a=>({...a,key:'a:'+a.num,date:date(a.date),source:'МФЦ Справки'})));
+}
+let folder='all',limit=24;
+const isoDay=d=>String(d||'').split('.').reverse().join('-');
+function renderPortal(all){
+  const pins=new Set(data.pins||[]);
+  const folders=[
+    ['all','Все документы',()=>true],
+    ['mine','Мои выдачи',r=>r.mine],
+    ['pins','Закреплённые',r=>pins.has(r.key)],
+    ['online','Онлайн-отметка',r=>r.signature==='online'],
+    ['void','Аннулированные',r=>r.state==='Аннулирована']
+  ];
+  $('groups').replaceChildren(...folders.map(([id,name,match])=>{
+    const button=action(name+' · '+all.filter(match).length,()=>{folder=id;limit=24;render();},folder===id);
+    button.setAttribute('aria-pressed',String(folder===id));
+    return button;
+  }));
+  const current=$('category').value;
+  const cats=[...new Set(all.map(r=>r.group).filter(Boolean))].sort();
+  $('category').replaceChildren(new Option('Все категории',''),...cats.map(s=>new Option(s,s)));
+  if(cats.includes(current))$('category').value=current;
+  const match=folders.find(f=>f[0]===folder)[2];
+  return r=>match(r)&&(!$('category').value||$('category').value===r.group)&&
+    (!$('from').value||isoDay(r.date)>=$('from').value)&&(!$('until').value||isoDay(r.date)<=$('until').value);
+}
+function documentCard(r){
+  const card=node('article','');
+  const top=node('div','');
+  const pinned=(data.pins||[]).includes(r.key);
+  const pin=action(pinned?'★ Открепить':'☆ Закрепить',()=>run(async()=>{
+    const on=await rpc('pin',{num:r.key,on:!pinned});
+    const pins=new Set(data.pins||[]);
+    if(on)pins.add(r.key);else pins.delete(r.key);
+    data.pins=[...pins];render();
+  }));
+  pin.setAttribute('aria-pressed',String(pinned));
+  top.append(node('span',r.source),pin);
+  const state=node('span',r.state);
+  state.className=r.state==='Аннулирована'?'void':'valid';
+  card.append(top,node('h3',r.title),node('p','№ '+r.num+' · '+r.date),
+    node('p',r.applicant||r.issue?.snapshot.company||'Заявитель не указан'),node('p',r.employee),state);
+  card.append(action(r.issue?'Открыть и распечатать':'Открыть документ',()=>r.issue?preview(r.issue.snapshot,r.issue):archiveDetails(r)));
+  return card;
+}
+function archiveDetails(r){
+  resetPaper();
+  $('entry').hidden=true;
+  $('error').textContent='';
+  const box=$('detail');
+  box.replaceChildren(node('small',r.source),node('h2',r.title));
+  const dl=node('dl','');
+  for(const [name,value] of [['Номер',r.num],['Дата',r.date],['Статус',r.state],['Заявитель',r.applicant],
+    ['Сотрудник',r.employee],['Категория',r.group],['Подписание',r.signature==='online'?'Онлайн-отметка':r.signature==='paper'?'На бумаге':'—']])
+    dl.append(node('dt',name),node('dd',value||'—'));
+  const link=node('a','Перейти в МФЦ Справки ↗');
+  link.href=archiveURL;link.target='_blank';link.rel='noopener';
+  const copy=action('Скопировать номер',async()=>{
+    try{await navigator.clipboard.writeText(r.num);copy.textContent='Номер скопирован';}
+    catch{$('error').textContent='Выделите номер и скопируйте вручную.';}
+  });
+  box.append(dl,copy,node('p','Чтобы открыть оригинал, найдите этот номер в разделе «МоиДокументы» исходного приложения.'),link);
+  $('modal').showModal();
 }
 function render(){
   const regs=view==='rows';
   $('rows').classList.toggle('active',regs);
-  $('docs').classList.toggle('active',!regs);
-  $('search').placeholder=regs?'Номер, название, ИНН или состояние':'Номер справки, название или сотрудник';
+  const portal=view==='portal';
+  $('portal').classList.toggle('active',portal);
+  $('docs').classList.toggle('active',view==='docs');
+  $('heading').textContent=portal?'Мои документы':'Общий реестр';
+  $('folders').hidden=$('cards').hidden=!portal;
+  $('grid').hidden=portal;
+  $('more').hidden=true;
+  $('search').placeholder=regs?'Номер, название, ИНН или состояние':'Номер, название, заявитель или сотрудник';
   const all=regs?data.rows:documents();
   $('rows').textContent='Регистрации · '+data.rows.length;
   $('docs').textContent='Журнал справок · '+(data.issues.length+data.archive.length);
@@ -117,19 +185,27 @@ function render(){
   if(states.includes(old)) $('filter').value=old;
   const normalize=value=>String(value).toLowerCase().replaceAll('ё','е');
   const words=normalize($('search').value).trim().split(/\s+/);
+  const matches=portal?renderPortal(all):()=>true;
   const items=all.filter(r=>{
+    if(!matches(r))return false;
     if($('source').value && r.source!==$('source').value)return false;
     if($('filter').value && r.state!==$('filter').value)return false;
-    const haystack=normalize([r.num,r.title,r.date,r.employee,r.company,r.state,r.note,r.source,r.issue?.snapshot.company].join(' '));
+    const haystack=normalize([r.num,r.title,r.date,r.employee,r.company,r.state,r.note,r.applicant,r.group,r.source,r.issue?.snapshot.company].join(' '));
     return words.every(w=>haystack.includes(w));
   });
   const sort=$('order').value;
   const day=r=>String(r.date||'').split('.').reverse().join('');
   if(sort==='title'||sort==='num')items.sort((a,b)=>String(a[sort]).localeCompare(String(b[sort]),'ru',{numeric:true}));
   else if(!regs)items.sort((a,b)=>day(b).localeCompare(day(a)));
-  $('clear').hidden=!($('search').value||$('filter').value||$('source').value||sort!=='recent');
+  $('clear').hidden=!($('search').value||$('filter').value||$('source').value||sort!=='recent'||(portal&&(folder!=='all'||$('from').value||$('until').value||$('category').value)));
   $('empty').hidden=items.length>0;
   $('count').textContent=(data.locked?'Только просмотр · ':'')+'Найдено '+items.length+' из '+all.length;
+  if(portal){
+    $('cards').replaceChildren(...items.slice(0,limit).map(documentCard));
+    $('more').hidden=items.length<=limit;
+    return;
+  }
+  $('cards').replaceChildren();
   const header=document.createElement('tr');
   for(const label of (regs?['Номер','Вид и название','ИНН и № сотрудника','Состояние','Карточка']:
     ['Номер','Справка','Дата','Сотрудник','Статус','Источник'])) header.append(node('th',label));
@@ -151,12 +227,16 @@ function render(){
   }));
 }
 function change(viewName){
-  view=viewName;
+  view=viewName;folder='all';limit=24;
+  $('from').value=$('until').value=$('category').value='';
   $('order').value='recent';
   $('source').value=$('search').value=$('filter').value='';
   render();
 }
-for(const id of ['rows','docs']) $(id).onclick=()=>change(id);
+$('more').onclick=()=>{limit+=24;render();};
+$('today').onclick=()=>{$('from').value=$('until').value=isoDay(date(new Date().toISOString()));render();};
+$('from').onchange=$('until').onchange=$('category').onchange=()=>{limit=24;render();};
+for(const id of ['rows','docs','portal']) $(id).onclick=()=>change(id);
 $('search').oninput=$('source').onchange=$('order').onchange=$('filter').onchange=render;
 $('clear').onclick=()=>change(view);
 addEventListener('keydown',e=>{
