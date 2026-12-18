@@ -96,8 +96,8 @@ function date(value){
 }
 function documents(){
   const local=data.issues.map(i=>({num:'Р-'+i.serial,title:'О регистрации № '+i.num+' · '+i.snapshot.title,
-    date:date(i.issued),employee:i.employee,state:'Выдана',issue:i}));
-  return local.concat(data.archive.map(a=>({...a,date:date(a.date)})));
+    date:date(i.issued),source:'Общая база',employee:i.employee,state:'Выдана',issue:i}));
+  return local.concat(data.archive.map(a=>({...a,date:date(a.date),source:'МФЦ Справки'})));
 }
 function render(){
   const regs=view==='rows';
@@ -105,13 +105,30 @@ function render(){
   $('docs').classList.toggle('active',!regs);
   $('search').placeholder=regs?'Номер, название, ИНН или состояние':'Номер справки, название или сотрудник';
   const all=regs?data.rows:documents();
+  $('rows').textContent='Регистрации · '+data.rows.length;
+  $('docs').textContent='Журнал справок · '+(data.issues.length+data.archive.length);
+  const origin=$('source').value;
+  const origins=[...new Set(all.map(r=>r.source))];
+  $('source').replaceChildren(new Option('Все источники',''),...origins.map(s=>new Option(s,s)));
+  if(origins.includes(origin))$('source').value=origin;
   const old=$('filter').value;
   const states=[...new Set(all.map(r=>r.state).filter(Boolean))].sort();
   $('filter').replaceChildren(new Option('Все состояния',''),...states.map(s=>new Option(s,s)));
   if(states.includes(old)) $('filter').value=old;
-  const term=$('search').value.toLowerCase().trim();
-  const items=all.filter(r=>(!$('filter').value || r.state===$('filter').value) &&
-    Object.values(r).join(' ').toLowerCase().includes(term));
+  const normalize=value=>String(value).toLowerCase().replaceAll('ё','е');
+  const words=normalize($('search').value).trim().split(/\s+/);
+  const items=all.filter(r=>{
+    if($('source').value && r.source!==$('source').value)return false;
+    if($('filter').value && r.state!==$('filter').value)return false;
+    const haystack=normalize([r.num,r.title,r.date,r.employee,r.company,r.state,r.note,r.source,r.issue?.snapshot.company].join(' '));
+    return words.every(w=>haystack.includes(w));
+  });
+  const sort=$('order').value;
+  const day=r=>String(r.date||'').split('.').reverse().join('');
+  if(sort==='title'||sort==='num')items.sort((a,b)=>String(a[sort]).localeCompare(String(b[sort]),'ru',{numeric:true}));
+  else if(!regs)items.sort((a,b)=>day(b).localeCompare(day(a)));
+  $('clear').hidden=!($('search').value||$('filter').value||$('source').value||sort!=='recent');
+  $('empty').hidden=items.length>0;
   $('count').textContent=(data.locked?'Только просмотр · ':'')+'Найдено '+items.length+' из '+all.length;
   const header=document.createElement('tr');
   for(const label of (regs?['Номер','Вид и название','ИНН и № сотрудника','Состояние','Карточка']:
@@ -122,7 +139,7 @@ function render(){
     for(const val of (regs?[r.num,r.title,r.company,r.state]:[r.num,r.title,r.date,r.employee,r.state])) row.append(node('td',val));
     const td=document.createElement('td');
     if(regs||r.issue){
-      const btn=node('button',regs?'Открыть':'Печать');
+      const btn=node('button',regs?'Открыть':'Общая база · Печать');
       btn.onclick=()=>show(regs?r:r.issue.snapshot,r.issue);
       td.append(btn);
     }else{
@@ -135,11 +152,17 @@ function render(){
 }
 function change(viewName){
   view=viewName;
-  $('search').value=$('filter').value='';
+  $('order').value='recent';
+  $('source').value=$('search').value=$('filter').value='';
   render();
 }
 for(const id of ['rows','docs']) $(id).onclick=()=>change(id);
-$('search').oninput=$('filter').onchange=render;
+$('search').oninput=$('source').onchange=$('order').onchange=$('filter').onchange=render;
+$('clear').onclick=()=>change(view);
+addEventListener('keydown',e=>{
+  if(!data||$('modal').open||e.altKey||e.ctrlKey||e.metaKey||e.target.matches('input,textarea,select'))return;
+  if(e.key==='/'){e.preventDefault();$('search').focus();}
+});
 $('refresh').onclick=()=>run(refresh);
 setInterval(()=>{if(data&&!busy&&!document.hidden&&!$('modal').open)run(refresh);},60000);
 $('close').onclick=()=>$('modal').close();
@@ -159,27 +182,108 @@ submit('entry',async fields=>{
   const row=data.rows.find(r=>r.num===num);
   if(row)show(row);
 });
+const formats=[
+  ['a4','A4 · полный лист','210 × 297 мм'],
+  ['half','½ A4 · верхняя половина','Бланк 190 × 128 мм в верхней половине A4'],
+  ['a5','A5 · отдельный лист','148 × 210 мм']
+];
+let mode='a4';
+try{
+  const saved=localStorage.getItem('registry.format');
+  if(formats.some(f=>f[0]===saved))mode=saved;
+}catch{}
+function action(label,fn,primary=false){
+  const btn=node('button',label);
+  btn.type='button';
+  btn.onclick=fn;
+  if(primary)btn.className='primary';
+  return btn;
+}
+function resetPaper(){
+  $('paper').replaceChildren();
+  $('modal').classList.remove('wide');
+}
+$('modal').onclose=()=>{if(!$('modal').open)resetPaper();};
+function fields(row){
+  return [['Регистрационный номер',row.num],['Вид и название',row.title],
+    ['ИНН фирмы и № сотрудника',row.company],['Состояние',row.state],['Отзыв или примечание',row.note||'—']];
+}
 function show(row,issue){
+  if(issue)return preview(issue.snapshot,issue);
+  resetPaper();
   $('entry').hidden=true;
   $('error').textContent='';
   const box=$('detail');
-  box.replaceChildren(node('small','ОБЩАЯ БАЗА МФЦ'),node('h2',issue?'Справка о регистрации № Р-'+issue.serial:'Регистрация № '+row.num));
-  if(issue)box.append(node('p','Дата выдачи '+date(issue.issued)));
+  box.replaceChildren(node('small','ОБЩАЯ БАЗА МФЦ'),node('h2','Регистрация № '+row.num));
   const dl=document.createElement('dl');
-  for(const [key,val] of [['Регистрационный номер',row.num],['Вид и название',row.title],['ИНН фирмы и № сотрудника',row.company],['Состояние',row.state],['Отзыв или примечание',row.note||'—']])
-    dl.append(node('dt',key),node('dd',val));
-  box.append(dl);
-  if(issue)box.append(node('p','Сотрудник МФЦ  __________________  '+issue.employee));
-  else box.append(node('p','Источник · '+row.source+'   /   Справок выдано · '+data.issues.filter(i=>i.num===row.num).length));
-  const btn=node('button',issue?'Распечатать / сохранить PDF':'Выдать справку');
-  btn.className='primary';
-  const requestId=crypto.randomUUID();
-  btn.onclick=issue?()=>window.print():()=>run(async()=>{
-    const issued=await rpc('issue',{num:row.num,request:requestId});
-    if(!data.issues.some(i=>i.serial===issued.serial))data.issues.unshift(issued);
-    render();
-    show(issued.snapshot,issued);
-  });
-  if(issue||!data.locked)box.append(btn);
+  for(const [key,val] of fields(row))dl.append(node('dt',key),node('dd',val));
+  box.append(dl,node('p','Источник · '+row.source));
+  if(!data.locked)box.append(action('Оформить справку',()=>preview(row),true));
+  const history=data.issues.filter(i=>i.num===row.num);
+  box.append(node('h3','История выдачи · '+history.length));
+  if(!history.length)box.append(node('p','Справки ещё не выдавались.'));
+  for(const i of history)box.append(action('Р-'+i.serial+' · '+date(i.issued)+' · '+i.employee,()=>preview(i.snapshot,i)));
   if(!$('modal').open)$('modal').showModal();
+}
+function sheet(row,issue){
+  const page=node('section','');
+  page.className='sheet';
+  const heading=node('div','Общая база МФЦ');
+  heading.append(node('span',issue?date(issue.issued):'Предпросмотр'));
+  page.append(heading,node('h2','Справка о регистрации'+(issue?' № Р-'+issue.serial:'')));
+  for(const [label,value] of fields(row)){
+    const line=node('p','');
+    line.append(node('strong',label+'  '),node('span',value));
+    page.append(line);
+  }
+  page.append(node('footer','Сотрудник МФЦ     __________________     '+(issue?.employee||data.employee)));
+  return page;
+}
+function preview(row,issue){
+  const modal=$('modal'),box=$('detail');
+  resetPaper();
+  modal.classList.add('wide');
+  $('entry').hidden=true;
+  $('error').textContent='';
+  const select=document.createElement('select');
+  select.id='print-mode';
+  for(const [id,title] of formats)select.append(new Option(title,id));
+  const label=node('label','Формат печати');
+  label.append(select);
+  const hint=node('p',''),surface=node('div','');
+  surface.className='preview';
+  surface.append(sheet(row,issue));
+  const actions=node('div','');
+  actions.className='actions';
+  if(issue){
+    $('paper').append(sheet(row,issue));
+    actions.append(action('Печать / PDF',async()=>{
+      await document.fonts.ready;
+      if(modal.open)window.print();
+    },true));
+  }else{
+    const requestId=crypto.randomUUID();
+    actions.append(action('Выдать справку',()=>run(async()=>{
+      const issued=await rpc('issue',{num:row.num,request:requestId});
+      if(!data.issues.some(i=>i.serial===issued.serial))data.issues.unshift(issued);
+      render();
+      preview(issued.snapshot,issued);
+    }),true));
+  }
+  actions.append(action('К карточке',()=>show(data.rows.find(r=>r.num===row.num)||row)));
+  box.replaceChildren(node('h2',issue?'Справка выдана':'Предпросмотр справки'),label,hint,surface,
+    node('p',issue?'Повторная печать сохранит номер и дату выдачи.':'Номер будет присвоен при выдаче. После этого можно распечатать бланк или сохранить PDF.'),actions);
+  const apply=()=>{
+    surface.dataset.mode=$('paper').dataset.mode=mode;
+    hint.textContent=formats.find(f=>f[0]===mode)[2]+'. Масштаб 100%, без колонтитулов. Длинный текст продолжится на следующей странице.';
+  };
+  select.value=mode;
+  select.onchange=()=>{
+    mode=select.value;
+    try{localStorage.setItem('registry.format',mode);}catch{}
+    apply();
+  };
+  apply();
+  if(!modal.open)modal.showModal();
+  modal.scrollTop=0;
 }
