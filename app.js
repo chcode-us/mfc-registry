@@ -76,7 +76,7 @@ function date(value){
 }
 function documents(){
   const local=data.issues.map(i=>({key:'r:'+i.serial,mine:i.mine,group:'Регистрации',num:'Р-'+i.serial,title:'О регистрации № '+i.num+' · '+i.snapshot.title,
-    date:date(i.issued),source:'Общая база',employee:i.employee,state:'Выдана',issue:i}));
+    date:date(i.issued),source:'Общая база',employee:i.employee,state:i.status||'Нет в архиве',issue:i}));
   return local.concat(data.archive.map(a=>({...a,key:'a:'+a.num,date:date(a.date),source:'МФЦ Справки'})));
 }
 let folder='all',limit=24;
@@ -119,7 +119,7 @@ function documentCard(r){
   state.className=r.state==='Аннулирована'?'void':'valid';
   card.append(top,node('h3',r.title),node('p','№ '+r.num+' · '+r.date),
     node('p',r.applicant||r.issue?.snapshot.company||'Заявитель не указан'),node('p',r.employee),state);
-  card.append(action(r.issue?'Открыть и распечатать':'Открыть документ',()=>r.issue?preview(r.issue.snapshot,r.issue):archiveDetails(r)));
+  card.append(action(r.issue&&r.state==='Выдана'?'Открыть и распечатать':'Открыть документ',()=>r.issue?preview(r.issue.snapshot,r.issue):archiveDetails(r)));
   return card;
 }
 function archiveDetails(r){
@@ -204,7 +204,7 @@ function render(){
     for(const val of (regs?[r.num,r.title,r.company,r.state]:[r.num,r.title,r.date,r.employee,r.state])) row.append(node('td',val));
     const td=document.createElement('td');
     if(regs||r.issue){
-      const btn=node('button',regs?'Открыть':'Общая база · Печать');
+      const btn=node('button',regs?'Открыть':r.state==='Выдана'?'Общая база · Печать':'Общая база · Просмотр');
       btn.onclick=()=>show(regs?r:r.issue.snapshot,r.issue);
       td.append(btn);
     }else{
@@ -236,7 +236,9 @@ $('refresh').onclick=()=>run(refresh);
 setInterval(()=>{if(data&&!busy&&!document.hidden&&!$('modal').open)run(refresh);},60000);
 $('close').onclick=()=>$('modal').close();
 $('modal').oncancel=e=>{if(busy)e.preventDefault();};
+let addRequest;
 $('add').onclick=()=>{
+  addRequest=crypto.randomUUID();
   $('entry').reset();
   $('entry').hidden=false;
   $('detail').replaceChildren();
@@ -244,9 +246,13 @@ $('add').onclick=()=>{
   $('modal').showModal();
 };
 submit('entry',async fields=>{
-  const num=await rpc('add',fields);
+  const num=await rpc('add',{...fields,request:addRequest});
   $('modal').close();
-  await refresh();
+  try{await refresh();}
+  catch{
+    $('msg').textContent='Регистрация № '+num+' сохранена. Обновите список, чтобы открыть карточку.';
+    return;
+  }
   change('rows');
   const row=data.rows.find(r=>r.num===num);
   if(row)show(row);
@@ -294,6 +300,22 @@ function show(row,issue){
   for(const i of history)box.append(action('Р-'+i.serial+' · '+date(i.issued)+' · '+i.employee,()=>preview(i.snapshot,i)));
   if(!$('modal').open)$('modal').showModal();
 }
+function verification(issue){
+  if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(issue?.token))return null;
+  return archiveURL+'#verify='+issue.token;
+}
+function qrPanel(issue){
+  const link=verification(issue);
+  if(!link)return node('span','Проверка недоступна');
+  const code=qrcode(0,'M');
+  code.addData(link,'Byte');
+  code.make();
+  const a=node('a','');
+  a.href=link;a.target='_blank';a.rel='noopener';a.className='qr';
+  a.innerHTML=code.createSvgTag({cellSize:2,margin:8,scalable:true});
+  a.append(node('span','Проверить в реестре МФЦ\nКод сверки · '+issue.token.slice(0,8)));
+  return a;
+}
 function sheet(row,issue){
   const page=node('section','');
   page.className='sheet';
@@ -305,7 +327,10 @@ function sheet(row,issue){
     line.append(node('strong',label+'  '),node('span',value));
     page.append(line);
   }
-  page.append(node('footer','Сотрудник МФЦ     __________________     '+(issue?.employee||data.employee)));
+  const footer=node('footer','');
+  footer.append(node('span','Сотрудник МФЦ     __________________     '+(issue?.employee||data.employee)));
+  if(issue)footer.append(qrPanel(issue));
+  page.append(footer);
   return page;
 }
 function preview(row,issue){
@@ -324,13 +349,19 @@ function preview(row,issue){
   surface.append(sheet(row,issue));
   const actions=node('div','');
   actions.className='actions';
-  if(issue){
+  const printable=issue?.status==='Выдана'&&!!verification(issue);
+  if(printable){
     $('paper').append(sheet(row,issue));
-    actions.append(action('Печать / PDF',async()=>{
+    actions.append(action('Печать / PDF',()=>run(async()=>{
+      const status=await request('/rest/v1/rpc/mfc_verify',{code:issue.token},'POST',false);
+      if(status!=='issued'){
+        issue.status=status==='revoked'?'Аннулирована':'Нет в архиве';
+        render();preview(row,issue);return;
+      }
       await document.fonts.ready;
       if(modal.open)window.print();
-    },true));
-  }else{
+    }),true));
+  }else if(!issue){
     const requestId=crypto.randomUUID();
     actions.append(action('Выдать справку',()=>run(async()=>{
       const issued=await rpc('issue',{num:row.num,request:requestId});
@@ -340,8 +371,8 @@ function preview(row,issue){
     }),true));
   }
   actions.append(action('К карточке',()=>show(data.rows.find(r=>r.num===row.num)||row)));
-  box.replaceChildren(node('h2',issue?'Справка выдана':'Предпросмотр справки'),label,hint,surface,
-    node('p',issue?'Повторная печать сохранит номер и дату выдачи.':'Номер будет присвоен при выдаче. После этого можно распечатать бланк или сохранить PDF.'),actions);
+  box.replaceChildren(node('h2',issue?(printable?'Справка выдана':issue.status==='Аннулирована'?'Справка аннулирована':'Запись не подтверждена'):'Предпросмотр справки'),label,hint,surface,
+    node('p',issue?(printable?'Справка в «МоиДокументы». Повторная печать сохранит номер и QR-код.':'Печать недоступна. Закройте окно и обновите реестр.'):'Номер будет присвоен при выдаче. После этого можно распечатать бланк или сохранить PDF.'),actions);
   const apply=()=>{
     surface.dataset.mode=$('paper').dataset.mode=mode;
     hint.textContent=formats.find(f=>f[0]===mode)[2]+'. Масштаб 100%, без колонтитулов. Длинный текст продолжится на следующей странице.';

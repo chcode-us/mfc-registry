@@ -2,7 +2,7 @@
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://lffetyshtimphkpichjc.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>Общая база МФЦ</title><link rel="stylesheet" href="style.css?v=4"><script defer src="app.js?v=4"></script>
+<title>Общая база МФЦ</title><link rel="stylesheet" href="style.css?v=6"><script defer src="assets/qrcode.js"></script><script defer src="app.js?v=6"></script>
 <script defer src="auth.js?v=4"></script><link rel="stylesheet" media="screen" href="documents.css?v=4"></head><body>
 <header><strong><b>МФЦ</b> Общая база</strong><a href="https://chcode-us.github.io/mfc-spravki/" target="_blank" rel="noopener">МФЦ Справки ↗</a><span id="who"></span><button hidden id="exit">Выйти</button></header>
 <main>
@@ -38,7 +38,7 @@
 </section></main>
 <dialog id="modal"><button id="close" aria-label="Закрыть">×</button><article id="detail"></article>
 <form id="entry" autocomplete="off" hidden><h2>Новая регистрация</h2>
-<label>Регистрационный номер<input required maxlength="80" name="num"></label>
+<p>Регистрационный номер присвоится автоматически при сохранении.</p>
 <label>Вид и название объекта<input required maxlength="300" name="title"></label>
 <label>ИНН фирмы и № сотрудника (ОФ)<input required maxlength="200" name="company"></label>
 <label>Состояние<input required maxlength="100" list="states" name="state"></label><datalist id="states"></datalist>

@@ -72,3 +72,9 @@ dialog.wide{width:min(94%,880px);background:#f5f8fc}
 #cards article>button{color:#2056a9}
 #more{display:block;margin:20px auto}
 @media(max-width:620px){#groups button,nav button{flex-grow:1}.dates label{flex:1}.dates select{width:100%}}
+.sheet footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.sheet .qr{display:flex;gap:8px;align-items:center;color:#142d50;font:10pt/1.35 Arial,sans-serif;white-space:pre-line}
+.sheet .qr svg{display:block;width:30mm;height:30mm;background:white;flex:none}
+[data-mode=half] .sheet .qr svg,[data-mode=a5] .sheet .qr svg{width:25mm;height:25mm}
+[data-mode=half] .qr,[data-mode=a5] .qr{font-size:8pt}
+@media print{.sheet .qr{color:black;text-decoration:none}.sheet footer{margin-top:1em;padding-top:.7em}}
