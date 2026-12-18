@@ -9,26 +9,25 @@ function node(tag,text) {
   el.textContent=text ?? '—';
   return el;
 }
-function resetTimer(){
-  clearTimeout(idle);
-  if(session) idle=setTimeout(logout,900000);
-}
-for(const type of ['pointerdown','keydown','scroll']) addEventListener(type,resetTimer);
 function logout(){
+  forgetTab();
   if(session) request('/auth/v1/logout?scope=local',{}).catch(()=>{});
   session=data=factor=null;
   $('modal').close();
   document.body.replaceChildren();
   location.reload();
 }
-async function request(path,body){
+async function request(path,body,method='POST',authorized=true){
   const headers={apikey,'Content-Type':'application/json'};
-  if(session) headers.Authorization='Bearer '+session.access_token;
-  const response=await fetch(api+path,{method:'POST',headers,body:JSON.stringify(body),
+  if(session&&authorized) headers.Authorization='Bearer '+session.access_token;
+  const response=await fetch(api+path,{method,headers,body:JSON.stringify(body),
     cache:'no-store',keepalive:path.includes('logout'),signal:AbortSignal.timeout(20000)});
   const result=await response.json().catch(()=>null);
   if(!response.ok){
     if(data && (response.status===401 || /MFC_DENIED|MFC_MFA_REQUIRED/.test(result?.message))) logout();
+    if(path.includes('refresh_token')&&[400,401,403].includes(response.status))logout();
+    if(path.includes('device-login'))throw Error('Код не принят. Проверьте аутентификатор или войдите по паролю.');
+    if(path.includes('pkce'))throw Error('Google не подтвердил вход. Повторите попытку.');
     if(result?.code==='23505') throw Error('Этот номер уже зарегистрирован.');
     if(result?.code==='23514') throw Error('Проверьте обязательные поля.');
     if(result?.message==='MFC_DENIED') throw Error('Для работы с базой нужны права оператора или администратора.');
@@ -39,20 +38,19 @@ async function request(path,body){
   return result;
 }
 async function rpc(op='read',p={}){
-  if(session.expires_at<Date.now()/1000+60)
-    session=await request('/auth/v1/token?grant_type=refresh_token',{refresh_token:session.refresh_token});
+  await renew();
   return request('/rest/v1/rpc/mfc_registry',{op,p});
 }
 async function run(action){
   if(busy)return;
   busy=true;
-  $('error').textContent=$('msg').textContent='';
+  $('loginError').textContent=$('error').textContent=$('msg').textContent='';
   const buttons=[...document.querySelectorAll('button:enabled')];
   buttons.forEach(b=>b.disabled=true);
   try{await action();}
   catch(e){
-    $($('modal').open?'error':'msg').textContent=e instanceof TypeError || e.name==='TimeoutError'
-      ?'Связь прервана. Перед повторной выдачей проверьте журнал.':e.message;
+    $($('modal').open?'error':data?'msg':'loginError').textContent=e instanceof TypeError || e.name==='TimeoutError'
+      ?(data?'Связь прервана. Перед повторной выдачей проверьте журнал.':'Нет связи с общей базой. Проверьте сеть.'):e.message;
   }finally{busy=false;buttons.forEach(b=>b.disabled=false);}
 }
 function submit(id,action){
@@ -62,28 +60,10 @@ function submit(id,action){
     run(()=>action(values));
   };
 }
-submit('login',async ({login,password})=>{
-  session=null;
-  $('login').reset();
-  session=await request('/auth/v1/token?grant_type=password',{email:login.trim().toLowerCase()+'@staff.example.com',password});
-  resetTimer();
-  factor=session.user.factors?.find(f=>f.status==='verified' && f.factor_type==='totp');
-  if(factor){
-    $('login').hidden=true;
-    $('otp').hidden=false;
-    $('otp').elements.code.focus();
-  }else await refresh();
-});
-submit('otp',async ({code})=>{
-  const path='/auth/v1/factors/'+factor.id;
-  const challenge=await request(path+'/challenge',{});
-  session=await request(path+'/verify',{challenge_id:challenge.id,code});
-  $('otp').reset();
-  await refresh();
-});
 $('exit').onclick=$('back').onclick=logout;
 async function refresh(){
   data=await rpc();
+  persistTab();
   $('gate').hidden=true;
   $('desk').hidden=$('exit').hidden=false;
   $('who').textContent=data.employee;
@@ -165,6 +145,15 @@ function render(){
   const regs=view==='rows';
   $('rows').classList.toggle('active',regs);
   const portal=view==='portal';
+  $('desk').classList.toggle('archive-mode',portal);
+  $('heading').hidden=portal;
+  if(portal){
+    const records=documents(),today=date(new Date().toISOString());
+    $('totals').replaceChildren(...[
+      ['Всего документов',records.length],['Оформлено сегодня',records.filter(r=>r.date===today&&r.state!=='Аннулирована').length],
+      ['Мои выдачи',records.filter(r=>r.mine).length],['Аннулировано',records.filter(r=>r.state==='Аннулирована').length]
+    ].map(([label,n])=>{const el=node('div','');el.append(node('strong',n),node('span',label));return el;}));
+  }
   $('portal').classList.toggle('active',portal);
   $('docs').classList.toggle('active',view==='docs');
   $('heading').textContent=portal?'Мои документы':'Общий реестр';
@@ -227,7 +216,7 @@ function render(){
   }));
 }
 function change(viewName){
-  view=viewName;folder='all';limit=24;
+  view=viewName;persistTab();folder='all';limit=24;
   $('from').value=$('until').value=$('category').value='';
   $('order').value='recent';
   $('source').value=$('search').value=$('filter').value='';

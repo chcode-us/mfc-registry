@@ -2,22 +2,31 @@
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://lffetyshtimphkpichjc.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>Общая база МФЦ</title><link rel="stylesheet" href="style.css?v=3"><script defer src="app.js?v=3"></script>
-</head><body>
+<title>Общая база МФЦ</title><link rel="stylesheet" href="style.css?v=4"><script defer src="app.js?v=4"></script>
+<script defer src="auth.js?v=4"></script><link rel="stylesheet" media="screen" href="documents.css?v=4"></head><body>
 <header><strong><b>МФЦ</b> Общая база</strong><a href="https://chcode-us.github.io/mfc-spravki/" target="_blank" rel="noopener">МФЦ Справки ↗</a><span id="who"></span><button hidden id="exit">Выйти</button></header>
 <main>
 <section id="gate">
 <div class="intro"><small>РАБОЧЕЕ МЕСТО СОТРУДНИКА</small><h1>Общая база<br>МФЦ</h1><p>Регистрация объектов, выдача справок и поиск документов в общем архиве.</p>
 <svg viewBox="0 0 400 145" aria-hidden="true"><g fill="none" stroke="#698abd" stroke-width="1.5"><path d="M0 118H400M10 128H390M105 118V52L200 10L295 52V118M100 58H300M100 64H300M30 118V74H105M295 74H370V118M183 118V83H217V118M200 83V118"/><path id="cols" d="M121 64V118M133 64V118M151 64V118M163 64V118M237 64V118M249 64V118M267 64V118M279 64V118M45 87H60V103H45ZM74 87H89V103H74ZM311 87H326V103H311ZM340 87H355V103H340Z"/></g><circle cx="200" cy="37" r="9" fill="#ff9068"/></svg></div>
-<div class="panel"><h2>Вход в систему</h2><p>Используйте учётную запись «МФЦ Справки».</p>
-<form id="login"><label>Логин<input required name="login" autocomplete="username"></label><label>Пароль<input required type="password" name="password" autocomplete="current-password"></label><button class="primary">Войти</button></form>
-<form id="otp" hidden><label>Код из приложения-аутентификатора<input name="code" inputmode="numeric" pattern="[0-9]{6}" required autocomplete="one-time-code"></label><button class="primary">Подтвердить</button><button type="button" id="back">Назад</button></form>
+<div class="panel"><h2 id="signTitle">Вход для сотрудников</h2>
+<p>Учётная запись «МФЦ Справки»</p>
+<div id="choices" role="group" aria-label="Способ входа"><button id="byPass">По паролю</button><button id="byCode">По коду</button></div>
+<form id="login"><label>Логин<input required name="login" id="username" autocomplete="username" placeholder="Введите логин"></label>
+<label for="password">Пароль</label><div class="secret"><input required type="password" id="password" name="password" autocomplete="current-password" placeholder="Введите пароль"><button type="button" id="reveal">Показать</button></div>
+<span id="caps" hidden>Включён Caps Lock</span>
+<label class="remember"><input id="remember" name="remember" type="checkbox">Запомнить логин</label><button class="primary">Войти</button></form>
+<div id="devicePanel" hidden><p id="deviceHint"></p><form id="device" hidden><label>Код из приложения<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code"></label><button class="primary">Войти по коду</button></form></div>
+<button id="google" hidden>Войти через Google</button>
+<form id="otp" hidden><label id="factorLabel" hidden>Аутентификатор<select id="factorSelect"></select></label><label>Код из приложения-аутентификатора<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code"></label><button class="primary">Подтвердить</button><button type="button" id="back">Назад</button></form>
+<p id="loginError" role="alert"></p>
 </div></section>
 <p id="msg" role="status"></p>
 <section id="desk" hidden>
-<div class="bar"><h1 id="heading">Общий реестр</h1><button class="primary" id="add">＋ Новая регистрация</button></div>
+<div class="bar" id="deskTitle"><h1 id="heading">Общий реестр</h1><button class="primary" id="add">＋ Новая регистрация</button></div>
 <nav><button id="rows">Регистрации</button><button id="docs">Журнал справок</button><button id="portal">Мои документы</button></nav>
 <section id="folders" hidden aria-label="Папки и период">
+<div class="portal-hero"><div class="portal-intro"><span class="archive-label">ОБЩАЯ БАЗА МФЦ</span><h1>МоиДокументы</h1><p>Справки и выписки о регистрации</p></div><div class="portal-summary" id="totals"></div></div>
 <div id="groups"></div>
 <div class="dates"><label>С <input type="date" id="from"></label><label>По <input type="date" id="until"></label><button id="today">Сегодня</button><select id="category" aria-label="Категория"></select></div>
 </section>
